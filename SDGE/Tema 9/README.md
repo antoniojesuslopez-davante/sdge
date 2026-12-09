@@ -162,6 +162,9 @@ admin_passwd = OdooMaster2026
 addons_path = /mnt/extra-addons
 data_dir = /var/lib/odoo
 list_db = True
+http_enable = True
+http_interface = 0.0.0.0
+http_port = 8069
 '@ | Set-Content -Encoding ascii config/odoo.conf
 @'
 .env
@@ -228,6 +231,8 @@ volumes:
 
 `depends_on` espera al estado saludable de PostgreSQL. `restart` controla el reinicio automático. `ro` monta la configuración en solo lectura. Compose crea una red propia y tres volúmenes. `db` es el nombre DNS interno del servicio, no una IP fija.
 
+**Importante:** Odoo 20 debe escuchar en `0.0.0.0` dentro del contenedor para recibir las peticiones redirigidas por Docker. La publicación `127.0.0.1:8069:8069` limita el acceso desde Windows al propio equipo. Son dos interfaces distintas.
+
 ### 4.2. Descargar y arrancar
 
 ```powershell
@@ -239,6 +244,14 @@ docker compose logs --tail=80 web
 ```
 
 Si un comando falla, resolver el error antes de continuar. Abrir http://localhost:8069 (puede tardar varios minutos).
+
+Antes de crear la base de datos, comprobar que el registro de arranque muestra `HTTP service running on 0.0.0.0:8069` y que existe respuesta HTTP:
+
+```powershell
+curl.exe -I http://127.0.0.1:8069/web/database/manager
+```
+
+Si no carga, consultar el apartado 8. Un puerto TCP accesible no garantiza que el servidor HTTP responda.
 
 Crear la base de datos con estos valores:
 
@@ -431,6 +444,55 @@ Copias: Odoo permite descargar un ZIP desde http://localhost:8069/web/database/m
 6. Entrega capturas de ambos ERP, consultas SQL y una explicación breve de imagen, contenedor, volumen y red. No incluyas contraseñas reales ni archivos `.env`.
 
 ## 8. Problemas frecuentes
+
+### Odoo arranca pero la página no carga
+
+Si pgAdmin funciona y los registros de Odoo indican `HTTP service running on 127.0.0.1:8069`, revisar la interfaz HTTP del contenedor. Desde PowerShell:
+
+```powershell
+Set-Location "$env:USERPROFILE\Docker\odoo20"
+docker compose ps -a
+docker compose logs --tail=80 web
+code .\config\odoo.conf
+```
+
+Añadir o corregir estas opciones dentro de `[options]`, sin duplicarlas y conservando las demás opciones y contraseñas:
+
+```ini
+http_enable = True
+http_interface = 0.0.0.0
+http_port = 8069
+```
+
+Guardar y ejecutar:
+
+```powershell
+docker compose restart web
+docker compose logs --tail=30 web
+curl.exe -I http://127.0.0.1:8069/web/database/manager
+```
+
+Si el cambio no se refleja, recrear solo el servicio web:
+
+```powershell
+docker compose up -d --force-recreate --no-deps web
+```
+
+No borrar volúmenes ni modificar GLPI. Mantener el puerto publicado en `127.0.0.1:8069:8069`.
+
+### Advertencia sobre extra-addons
+
+Si aparece `invalid addons directory '/mnt/extra-addons', skipped`, comprobar la carpeta y el montaje:
+
+```powershell
+Test-Path .\addons
+New-Item -ItemType Directory -Force -Path addons | Out-Null
+docker compose exec web ls -ld /mnt/extra-addons
+```
+
+Comprobar que `compose.yaml` contiene `./addons:/mnt/extra-addons` en los volúmenes de `web`. Si no se necesitan módulos personalizados, se puede retirar la opción `addons_path` de `odoo.conf` y reiniciar el servicio web. Esta advertencia no explica por sí sola el fallo HTTP.
+
+### Otros problemas
 
 - **Acceso denegado / UAC:** solicitar ayuda al administrador. No desactivar protecciones.
 - **Docker daemon no disponible:** abrir Docker Desktop, esperar y comprobar `docker version`.
